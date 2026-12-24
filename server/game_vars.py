@@ -1,61 +1,60 @@
 import random
+import time
 import threading
-from state_machine import GameState
+from typing import Dict
+
+from core.field_info import FieldInfo
+from server.chat_room import ChatRoom
+
 class Game_Var:
     def init_game_env(self):
         assert self.game_lock.locked()
-        self.users_cards = [[] for _ in range(6)]
-        self.users_score = [0 for _ in range(6)]
-        self.users_finished = [False for _ in range(6)] # 玩家打完所有的牌
-        self.users_played_cards = [[] for _ in range(6)]  # 场上所出手牌
-
-        self.now_score = 0  # 场上分数
-        self.now_player = 0  # 当前出牌玩家
-        self.head_master = -1  # 头科玩家下标
-        self.last_player = -1  # 上一位出牌玩家
-        self.team_score = [0, 0]  # 各队分数
-        self.team_out = [0, 0]  # 各队逃出人数
-        self.game_over = 0 # 游戏结束状态
+        self.field_info = FieldInfo(now_player=0, player_id=0)
     
     def init_global_env(self, static_user_order: bool = False):
-        assert self.users_info_lock.locked()
-        assert self.onlooker_lock.locked()
+        from server.game_handler import GameHandler
+        assert self.users_register_lock.locked()
         self.serving_game_round += 1
-        self.users_info = [None for _ in range(6)]
-        self.users_cookie = {}
+        self.serving_new_users = False
+        self.server_fingerprint = str(time.time())
+        self.users_cookie: Dict[str, GameHandler] = {}
         self.users_num = 0
         self.users_player_id = [i for i in range(6)]
-        if static_user_order is False:
+        if static_user_order == False:
             random.shuffle(self.users_player_id)
-        self.users_his_state = [GameState.init for _ in range(6)]
-        self.users_error = [False for _ in range(6)]
+        self.user_register_ready_event.clear()
+        self.game_over_finished_event.clear()
     
     def __init__(self) -> None:
         # 用户登录
-        self.users_info_lock = threading.Lock()
+        self.users_register_lock = threading.Lock()
         self.serving_game_round = 0
-        self.users_info = [None for _ in range(6)]
+        # 允不允许新的用户加入
+        self.serving_new_users = False
+        # 服务端的指纹，判断是否是相同对局，只允许Manager修改
+        self.server_fingerprint = ""
         self.users_cookie = {}
+        # 在游戏结束的时候，每个User会经过锁让users_register_lock递减
+        # 直到为0时，会调用game_over_finished_event
         self.users_num = 0
-        self.users_player_id = [0 for _ in range(6)]
-        self.users_his_state = [GameState.init for _ in range(6)] # 用户记录的历史状态
-        self.users_error = [False for _ in range(6)] # 用户是否发生异常
+        self.users_player_id = [0] * 6
+        # 聊天室
+        self.chat_room = ChatRoom()
         # 牌局变量
         self.game_lock = threading.Lock()
         with self.game_lock:
             self.init_game_env()
-        # 玩家
-        self.game_init_barrier = threading.Barrier(7)
-        self.game_start_barrier = threading.Barrier(7)
-        self.send_round_info_barrier = threading.Barrier(7)
-        self.recv_player_info_barrier = threading.Barrier(7)
-        self.next_turn_barrier = threading.Barrier(7)
-        # 旁观者
-        self.onlooker_lock = threading.Lock()
-        self.onlooker_local_lock = threading.Lock()
-        self.onlooker_number = 0
-        self.onlooker_onlooker_sync_barrier = threading.Barrier(1)
-        self.onlooker_send_round_info_barrier = threading.Barrier(1)
-        self.onlooker_event = threading.Event()
+        # 当凑满6个人的时候，最后一名玩家会通知Manager准备游戏
+        self.user_register_ready_event = threading.Event()
+        # 打牌的玩家跟Manager通信(request 唤醒 User 然后再由 User 唤醒 Manager)
+        # 照理应该是用barrier防止event重复set，但是由于有next_turn_sync
+        # 打牌的玩家会阻塞等待，除非Manager去主动唤醒
+        # 所以这里用event没啥问题
+        self.recv_player_info_user_ready_event = threading.Event()
+        self.recv_player_info_manager_ready_event = threading.Event()
+        # 由Manager给所有玩家/旁观者信号，通知他们能够进行下一轮send turn info
+        self.next_turn_sync_cond = threading.Condition(self.game_lock)
+        # 当最后一名玩家/旁观者退出时，会通知Manager准备新一轮的游戏
+        self.game_over_finished_event = threading.Event()
 
 gvar = Game_Var()

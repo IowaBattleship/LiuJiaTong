@@ -1,177 +1,102 @@
-import json
-import struct
+import random
 import secrets
+import socket
 import string
-import logger
-import utils
-from player import Player
-from onlooker import Onlooker
-from game_vars import gvar
+import threading
 from socketserver import BaseRequestHandler
 
-class Game_Handler(BaseRequestHandler):
+from common.console import success, error, warn
+from common.logger import init_logger
+from core.chat import TextMessage
+from server.engine import ChatEngine, GameEngine
+from server.game_vars import gvar
+from server.network import NetworkHandler, NetChannel, IOHandler, IOInstallCallback
+
+def generate_cookie(length=8):
+    # 可以使用的字符集合
+    characters = string.ascii_letters + string.digits
+    # 使用 secrets 模块生成安全的随机字符串
+    cookie = ''.join(secrets.choice(characters) for _ in range(length))
+    return cookie
+
+class GameHandler:
+    def __init__(self, is_player: bool, player_id: int, pid: int) -> None:
+        self.game_en = GameEngine(is_player, player_id, pid)
+        self.chat_en = ChatEngine(is_player, player_id, pid)
+        self.net_hd = NetworkHandler(self.game_en.update_online_statu)
+
+        ch = NetChannel(self.game_en.on_recovery, self.game_en.on_request)
+        self.net_hd.add_channel("game", ch)
+        ch = NetChannel(self.chat_en.on_recovery, self.chat_en.on_request)
+        self.net_hd.add_channel("chat", ch)
+        
+        self.thread = threading.Thread(target=self.start_new_user_thread)
+        self.logger = init_logger("server")
+
+        self.thread.start()
+
+    def join(self):
+        self.thread.join()
+        self.chat_en.close()
+        
+    def start_new_user_thread(self):
+        from server.user import User
+        user = User(self)
+        user.run()
+
+class GameSocketHandler(BaseRequestHandler):
     def __init__(self, request, client_address, server):
-        self.is_player = False
-        self.serving_game_round = 0
-        self.client_player = None
-        self.user_cookie = None
-        self.his_state = None
-        self.pid = 0
-        self.users_name = []
-        self.users_error = []
+        assert isinstance(request, socket.socket)
+        self.sock = request
+        self.client_address = client_address
         
         super().__init__(request, client_address, server)
 
-    def send_data(self, data):
-        data = json.dumps(data).encode()
-        header = struct.pack('i', len(data))
-        self.request.sendall(header)
-        self.request.sendall(data)
-    
-    def recv_data(self):
-        HEADER_LEN = 4
-        header = self.request.recv(HEADER_LEN)
-        header = struct.unpack('i', header)[0]
-        data = self.request.recv(header)
-        data = json.loads(data.decode())
-        return data
+    def handle(self):
+        address, pid = self.client_address
+        print(f"{address}({pid}) connected")
+        IOHandler(self.sock, pid, register_game_handler).run()
 
-    def close(self):
-        self.request.close()
-
-    def update_users_info(self):
-        assert gvar.users_info_lock.locked()
-        self.users_name = []
-        self.users_error = []
-        for i in range(6):
-            if gvar.users_info[i] is None:
-                continue
-            user_name, _ = gvar.users_info[i]
-            self.users_name.append(user_name)
-            self.users_error.append(gvar.users_error[i])
-        return len(self.users_name)
-
-    def send_field_info(self):
-        # 玩家/旁观者
-        self.send_data(self.is_player)
-        assert len(self.users_name) == 6, self.users_name
-        self.send_data(self.users_name)
-        self.send_data(self.client_player)
-    
-    def send_round_info(self):
-        assert gvar.game_lock.locked()
-        self.send_data(gvar.game_over)
-        self.send_data(gvar.users_score)
-        # 用户手牌数
-        self.send_data([len(x) for x in gvar.users_cards])
-        self.send_data(gvar.users_played_cards)
-        if gvar.game_over != 0:
-            self.send_data(gvar.users_cards)
-        # 当前用户手牌
-        self.send_data(gvar.users_cards[self.client_player])
-        self.send_data(gvar.now_score)
-        self.send_data(gvar.now_player)
-        self.send_data(gvar.head_master)
-
-    def recv_player_reply(self):
-        user_cards = self.recv_data()
-        user_played_cards = self.recv_data()
-        now_score = self.recv_data()
-        return user_cards, user_played_cards, now_score
-
-    def recv_playing_heartbeat(self):
-        finished = self.recv_data()
-        assert isinstance(finished, bool), finished
-        return finished
-    
-    def send_waiting_hall_info(self):
-        self.send_data(self.users_name)
-        self.send_data(self.users_error)
-    
-    def generate_cookie(self, length=8):
-        # 可以使用的字符集合
-        characters = string.ascii_letters + string.digits
-        # 使用 secrets 模块生成安全的随机字符串
-        cookie = ''.join(secrets.choice(characters) for _ in range(length))
-        return cookie
-
-    def recv_user_info(self):
-        assert gvar.users_info_lock.locked()
-        try:
-            if_has_cookie = self.recv_data()
-            if if_has_cookie:
-                self.user_cookie = self.recv_data()
-                self.client_player = gvar.users_cookie.get(self.user_cookie)
-            else:
-                self.client_player = None
-            # cookie是否合法
-            if self.client_player is None:
-                self.send_data(False)
-                # 不合法当做正常的玩家加入
-                user_idx = gvar.users_num
-                user_name = self.recv_data()
-                if user_idx == 6:
-                    self.is_player = False
-                    self.client_player = secrets.randbelow(6)
-                    self.send_data(None)
-                    utils.success(f"Onlooker {user_name}({self.pid}) joined game -> player: {self.client_player}")
-                else:
-                    self.is_player = True
-                    self.client_player = gvar.users_player_id[user_idx]
-                    # 生成cookie
-                    self.user_cookie = self.generate_cookie()
-                    while gvar.users_cookie.get(self.user_cookie) is not None:
-                        self.user_cookie = self.generate_cookie()
-                    self.send_data(self.user_cookie)
-                    utils.success(f"Player {user_name}({self.client_player}, {self.pid}) joined game -> cookie: {self.user_cookie}")
-                    logger.info(f"{user_name}({self.client_player}, {self.pid}) -> user_cookie: {self.user_cookie}")
-                # 修改是放在最后的，防止中间出现任何的网络通信失败
-                if self.is_player:
-                    gvar.users_num += 1
-                    gvar.users_info[self.client_player] = (user_name, self.pid)
-                    assert 0 <= self.client_player and self.client_player < 6, self.client_player
-                    gvar.users_cookie[self.user_cookie] = self.client_player
-            else:
-                # 发送合法标识，并尝试恢复
-                self.send_data(True)
-                self.is_player = True
-                assert 0 <= self.client_player and self.client_player < 6, self.client_player
-                if gvar.users_error[self.client_player]:
-                    self.send_data(True)
-                    # 修改是放在最后的，防止中间出现任何的网络通信失败
-                    self.his_state = gvar.users_his_state[self.client_player]
-                    gvar.users_error[self.client_player] = False
-                    user_name, old_pid = gvar.users_info[self.client_player]
-                    gvar.users_info[self.client_player] = (user_name, self.pid)
-                    utils.success(f"{self.pid} recover: {(user_name, old_pid)} -> {(user_name, self.pid)}")
-                else:
-                    self.send_data(False)
-                    raise RuntimeError("Recover failed because user is playing")
-        except Exception as e:
-            utils.error(f"{self.pid} error recieving user info: {e}")
-            return False
+def register_game_handler(
+    install_callback: IOInstallCallback, 
+    server_fingerprint: str,
+    cookie: str, 
+    pid: int,
+    user_name: str
+):
+    with gvar.users_register_lock:
+        if cookie in gvar.users_cookie:
+            game_hd = gvar.users_cookie[cookie]
+            warn(f"Recovery connection with cookie ({cookie})")
         else:
-            return True
-
-    def handle(self):        
-        with gvar.users_info_lock:
-            address, self.pid = self.client_address
-            print(f'{address}({self.pid}) connected')
-            self.serving_game_round = gvar.serving_game_round
-            if self.recv_user_info() is False:
-                return
-        if self.is_player:
-            Player(
-                self.client_player,
-                self.his_state,
-                self,
-            ).run()
-        else:
-            Onlooker(
-                self.client_player,
-                self.serving_game_round,
-                self,
-            ).run()
-
-
-        
+            if not gvar.serving_new_users:
+                error(f"Stop serving new users")
+                return False, "", 0
+            if server_fingerprint != "" and server_fingerprint != gvar.server_fingerprint:
+                error(f"Client fingerprint ({server_fingerprint}) does not match "
+                      f"expected server fingerprint ({gvar.server_fingerprint})")
+                return False, "", 0
+            if gvar.users_num < 6: # player
+                is_player = True
+                player_id = gvar.users_player_id[gvar.users_num]
+                with gvar.game_lock:
+                    gvar.field_info.users_name[player_id] = user_name
+                    success(f"New player {user_name} registered (player id: {player_id})")
+            else: # onlooker
+                is_player = False
+                player_id = random.randint(0, 5)
+                with gvar.game_lock:
+                    text = f"{user_name}正在偷窥{gvar.field_info.users_name[player_id]}的视角"
+                    success(f"New onlooker {user_name} registered, viewing {gvar.field_info.users_name[player_id]} ({player_id})")
+                gvar.chat_room.publish(TextMessage("", text))
+            gvar.users_num += 1
+            if gvar.users_num == 6:
+                gvar.user_register_ready_event.set()
+            game_hd = GameHandler(is_player, player_id, pid)
+            while True:
+                cookie = generate_cookie()
+                if gvar.users_cookie.get(cookie) is None:
+                    break
+            gvar.users_cookie[cookie] = game_hd
+        install_callback(game_hd.net_hd.IO_handler_callbacks())
+        return True, cookie, game_hd.net_hd.get_message_counter()
