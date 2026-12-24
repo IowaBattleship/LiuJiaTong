@@ -1,176 +1,196 @@
-from typing import List, Dict, Iterable
+"""只看当前手牌和牌权的托管策略，不记牌或推演其他玩家的手牌。"""
 
-from core.card import Card, Cards
+from collections import Counter
+from dataclasses import dataclass
+from functools import cached_property, lru_cache
+
+from core.card import Cards, CardsResult
 from core.field_info import FieldInfo
-from core.rule import check_cards_playable_error
-
-def _group_by_value(cards: Cards) -> Dict[int, List[Card]]:
-    """按点数分组手牌，返回 {value -> [Card,...]}，并保证每个列表中卡牌顺序稳定。"""
-    by_value: Dict[int, List[Card]] = {}
-    for c in cards:
-        by_value.setdefault(c.value, []).append(c)
-    return by_value
+from core.rule import get_cards_result
 
 
-def _find_consecutive_segments(candidates: List[int]) -> List[List[int]]:
-    """在已排序的候选点数中找到若干连续段。"""
-    segments: List[List[int]] = []
-    if not candidates:
-        return segments
-    cur = [candidates[0]]
-    for v in candidates[1:]:
-        if v == cur[-1] + 1:
-            cur.append(v)
-        else:
-            segments.append(cur)
-            cur = [v]
-    segments.append(cur)
-    return segments
+@dataclass(frozen=True)
+class _Candidate:
+    counts: tuple[int, ...]  # 点数 3～大王的实际用牌数量
+    values: tuple[int, ...]
+
+    @cached_property
+    def result(self) -> CardsResult:
+        return get_cards_result(list(self.values))
+
+    @cached_property
+    def is_bomb(self) -> bool:
+        return len(self.values) >= 4 and sum(count > 0 for count in self.counts[:13]) <= 1
 
 
-def _generate_singles(by_value: Dict[int, List[Card]], values_sorted: List[int]) -> Iterable[List[Card]]:
-    for v in values_sorted:
-        yield [by_value[v][0]]
+@lru_cache(maxsize=36)
+def _patterns(hand_size: int) -> tuple[tuple[tuple[int, int], ...], ...]:
+    """枚举牌型需要的点数，不枚举手牌子集；A、2 可以出现在连续牌型低位。"""
+    patterns = []
+
+    def add(ranks):
+        patterns.append(tuple(Counter(ranks).items()))
+
+    def sequences(groups):
+        return [
+            tuple(14 if rank == 1 else 15 if rank == 2 else rank
+                  for rank in range(start, start + groups))
+            for start in range(1, 16 - groups)
+        ]
+
+    for rank in range(3, 16):
+        for count in range(1, min(3, hand_size) + 1):
+            add([rank] * count)
+        if hand_size >= 5:
+            for pair_rank in range(3, 16):
+                if pair_rank != rank:
+                    add([rank] * 3 + [pair_rank] * 2)
+
+    if hand_size >= 5:
+        for ranks in sequences(5):
+            add(ranks)
+    for count in (2, 3):
+        for groups in range(2, min(12, hand_size // count) + 1):
+            for ranks in sequences(groups):
+                add(ranks * count)
+    for groups in range(2, hand_size // 5 + 1):
+        runs = sequences(groups)
+        for body in runs:
+            for pairs in runs:
+                # 与规则一致：飞机的对子也要连续，且允许和三张部分重叠。
+                add(body * 3 + pairs * 2)
+    return tuple(patterns)
 
 
-def _generate_pairs(by_value: Dict[int, List[Card]], values_sorted: List[int]) -> Iterable[List[Card]]:
-    for v in values_sorted:
-        if len(by_value[v]) >= 2:
-            yield by_value[v][:2]
+def _candidates(counts: tuple[int, ...]) -> list[_Candidate]:
+    hand_size = sum(counts)
+    candidates = []
+    seen = set()
 
+    def add(used):
+        used = tuple(used)
+        if used in seen:
+            return
+        seen.add(used)
+        values = tuple(rank for rank in range(17, 2, -1)
+                       for _ in range(used[rank - 3]))
+        candidates.append(_Candidate(used, values))
 
-def _generate_triples(by_value: Dict[int, List[Card]], values_sorted: List[int]) -> Iterable[List[Card]]:
-    for v in values_sorted:
-        if len(by_value[v]) >= 3:
-            yield by_value[v][:3]
+    def fill(used, needed):
+        # 普通牌型最多用两张王补缺。分别尝试大小王，避免无谓拆掉纯王炸。
+        for small in range(max(0, needed - counts[14]), min(needed, counts[13]) + 1):
+            add(used[:13] + [small, needed - small])
 
+    for pattern in _patterns(hand_size):
+        used = [0] * 15
+        needed = 0
+        for rank, count in pattern:
+            used[rank - 3] = min(counts[rank - 3], count)
+            needed += count - used[rank - 3]
+        if needed <= min(2, counts[13] + counts[14]):
+            fill(used, needed)
 
-def _generate_straights(by_value: Dict[int, List[Card]]) -> Iterable[List[Card]]:
-    """只生成五张顺子，支持最小顺子 A2345，不使用大小王补牌。"""
-
-    # 最小顺子 A2345
-    low_straight = (14, 15, 3, 4, 5)
-    if all(v in by_value for v in low_straight):
-        yield [by_value[v][0] for v in low_straight]
-
-    # 普通顺子：34567 到 10JQKA，按从小到大生成
-    for start in range(3, 11):
-        ranks = range(start, start + 5)
-        if all(v in by_value for v in ranks):
-            yield [by_value[v][0] for v in ranks]
-
-
-def _generate_straight_pairs(by_value: Dict[int, List[Card]]) -> Iterable[List[Card]]:
-    vals = sorted([v for v in by_value.keys() if len(by_value[v]) >= 2 and 3 <= v <= 14])
-    segs = _find_consecutive_segments(vals)
-    for seg in segs:
-        if len(seg) < 2:
+    # 炸弹可以超过四张，也可以使用更多王。优先使用现成的普通牌。
+    for index in range(13):
+        if not counts[index]:
             continue
-        for length in range(2, len(seg) + 1):
-            for i in range(0, len(seg) - length + 1):
-                sub = seg[i : i + length]
-                combo: List[Card] = []
-                for v in sub:
-                    combo.extend(by_value[v][:2])
-                yield combo
+        for length in range(4, counts[index] + counts[13] + counts[14] + 1):
+            used = [0] * 15
+            used[index] = min(length, counts[index])
+            fill(used, length - used[index])
+    for small in range(counts[13] + 1):
+        for big in range(counts[14] + 1):
+            if small + big:
+                add([0] * 13 + [small, big])
+    return candidates
 
 
-def _generate_straight_triples(by_value: Dict[int, List[Card]]) -> Iterable[List[Card]]:
-    vals = sorted([v for v in by_value.keys() if len(by_value[v]) >= 3 and 3 <= v <= 14])
-    segs = _find_consecutive_segments(vals)
-    for seg in segs:
-        if len(seg) < 2:
-            continue
-        for length in range(2, len(seg) + 1):
-            for i in range(0, len(seg) - length + 1):
-                sub = seg[i : i + length]
-                combo: List[Card] = []
-                for v in sub:
-                    combo.extend(by_value[v][:3])
-                yield combo
+def _subtract(counts, used):
+    return tuple(count - take for count, take in zip(counts, used))
 
 
-def _generate_triple_pairs(by_value: Dict[int, List[Card]], values_sorted: List[int]) -> Iterable[List[Card]]:
-    """简单三带二：AAA + BB，不考虑大小王补牌。"""
-    triples_vals = [v for v in values_sorted if len(by_value[v]) >= 3]
-    pairs_vals = [v for v in values_sorted if len(by_value[v]) >= 2]
-    for tv in triples_vals:
-        for pv in pairs_vals:
-            if pv == tv:
+def _broken_bombs(before, after):
+    return sum(count >= 4 and 0 < left < 4
+               for count, left in zip(before[:13], after[:13]))
+
+
+def _estimate_turns(remaining, candidates):
+    """贪心拆一次剩余手牌，估计还要出几手，不递归搜索。"""
+    turns = 0
+    while any(remaining):
+        best = None
+        best_key = None
+        for candidate in candidates:
+            if any(take > count for take, count in zip(candidate.counts, remaining)):
                 continue
-            combo = by_value[tv][:3] + by_value[pv][:2]
-            yield combo
-
-
-def _generate_flights(by_value: Dict[int, List[Card]], values_sorted: List[int]) -> Iterable[List[Card]]:
-    """简单飞机：若干连续三张 + 若干对子（数量与三张组数相同），不考虑大小王补牌。"""
-    triple_vals = sorted([v for v in by_value.keys() if len(by_value[v]) >= 3 and 3 <= v <= 14])
-    segs = _find_consecutive_segments(triple_vals)
-    pair_vals = [v for v in values_sorted if len(by_value[v]) >= 2]
-    for seg in segs:
-        if len(seg) < 2:
-            continue
-        # 一个 seg 可能包含 2,3,... 组连续三张，全部尝试
-        for length in range(2, len(seg) + 1):
-            for i in range(0, len(seg) - length + 1):
-                body = seg[i : i + length]
-                # 需要与 body 组数相同数量的对子
-                need_pairs = length
-                # 先按点数从小到大选取 need_pairs 个不同的对子
-                candidate_pair_vals = [v for v in pair_vals if v not in body]
-                if len(candidate_pair_vals) < need_pairs:
-                    continue
-                used_pairs = candidate_pair_vals[:need_pairs]
-                combo: List[Card] = []
-                for v in body:
-                    combo.extend(by_value[v][:3])
-                for v in used_pairs:
-                    combo.extend(by_value[v][:2])
-                yield combo
-
-
-def _generate_bombs(by_value: Dict[int, List[Card]], values_sorted: List[int]) -> Iterable[List[Card]]:
-    for v in values_sorted:
-        if len(by_value[v]) >= 4:
-            yield by_value[v][:4]
+            after = _subtract(remaining, candidate.counts)
+            key = (len(candidate.values) - 3 * _broken_bombs(remaining, after),
+                   len(candidate.values))
+            if best_key is None or key > best_key:
+                best, best_key = after, key
+        # 候选里有每一种单张，因此总能继续拆分。
+        assert best is not None
+        remaining = best
+        turns += 1
+    return turns
 
 
 def auto_select_cards(info: FieldInfo) -> Cards:
-    """根据当前手牌和场面，生成一手“尽量小但可出的牌”。
+    """优先少留几手牌；不压队友，普通牌型少量用王，避免无谓拆炸弹。"""
+    hand = info.player_cards
+    if hand.is_empty():
+        return Cards()
+    last = info.last_field_cards.result()
+    if (not last.is_pass() and info.last_player >= 0
+            and info.last_player != info.player_id
+            and info.last_player % 2 == info.player_id % 2):
+        return Cards()
 
-    策略（按优先级从低到高依次尝试）：
-    - 单张（从小到大）
-    - 对子
-    - 三张
-    - 顺子（不使用大小王补牌，仅使用现有连续点数）
-    - 连对（同上）
-    - 连三张（同上）
-    - 三带二（简单组合：AAA + BB，不考虑大小王凑牌）
-    - 飞机（简单组合：连三张 + 若干对子，不考虑大小王凑牌）
-    - 炸弹（最后再考虑，避免轻易浪费炸弹）
-    """
-    by_value = _group_by_value(info.player_cards)
-    values_sorted = sorted(by_value.keys())
-    last_field_cards = info.last_field_cards.to_values()
+    # 能一手走完时不用拆牌，也不受普通牌型补王数量的限制。
+    whole = hand.result()
+    if whole.is_legal() and (last.is_pass() or whole > last):
+        return Cards(list(hand))
 
-    generators = [
-        lambda: _generate_singles(by_value, values_sorted),
-        lambda: _generate_pairs(by_value, values_sorted),
-        lambda: _generate_triples(by_value, values_sorted),
-        lambda: _generate_straights(by_value),
-        lambda: _generate_straight_pairs(by_value),
-        lambda: _generate_straight_triples(by_value),
-        lambda: _generate_triple_pairs(by_value, values_sorted),
-        lambda: _generate_flights(by_value, values_sorted),
-        lambda: _generate_bombs(by_value, values_sorted),
-    ]
+    counts_by_rank = Counter(card.value for card in hand)
+    counts = tuple(counts_by_rank[rank] for rank in range(3, 18))
+    candidates = _candidates(counts)
 
-    for gen in generators:
-        for combo in gen():
-            if check_cards_playable_error(
-                Cards(combo).to_values(), last_field_cards
-            ) is None:
-                return Cards(combo)
+    def penalties(candidate, remaining):
+        broken = _broken_bombs(counts, remaining) * 60
+        joker_bomb = 60 if sum(counts[13:]) >= 4 and 0 < sum(remaining[13:]) < 4 else 0
+        bomb_use = 20 if candidate.is_bomb and not last.is_bomb() else 0
+        return broken + joker_bomb + bomb_use
 
-    return Cards()
+    def rough_key(candidate):
+        remaining = _subtract(counts, candidate.counts)
+        groups = sum(count > 0 for count in remaining[:13]) + bool(sum(remaining[13:]))
+        return (groups * 100 + penalties(candidate, remaining), -len(candidate.values))
 
+    # 只对粗选后的 12 手估算剩余出牌次数，限制计算量。
+    shortlist = []
+    for candidate in sorted(candidates, key=rough_key):
+        if not last.is_pass():
+            if len(candidate.values) != last.length and not candidate.is_bomb:
+                continue
+            if not candidate.result > last:
+                continue
+        shortlist.append(candidate)
+        if len(shortlist) == 12:
+            break
+    if not shortlist:
+        return Cards()
+
+    def key(candidate):
+        remaining = _subtract(counts, candidate.counts)
+        cost = _estimate_turns(remaining, candidates) * 100 + penalties(candidate, remaining)
+        # 同样几手能走完时，别为了多出两张王，把剩下的大炸变小。
+        joker_left = sum(remaining[13:])
+        largest_bomb = max((count + joker_left for count in remaining[:13] if count >= 4), default=0)
+        bomb_reserve = max(largest_bomb, 8 if joker_left >= 4 else 0)
+        jokers = sum(candidate.counts[13:])
+        return cost, -bomb_reserve, -len(candidate.values), jokers, candidate.result.value, candidate.values
+
+    selected = min(shortlist, key=key)
+    cards = hand.select(list(selected.values))
+    assert cards is not None
+    return cards
