@@ -5,82 +5,83 @@
 本仓库同时作为协议与逻辑核心，**支持第三方 GUI 客户端**接入；GUI 客户端项目与使用说明见另一仓库：
 **[GUI 客户端仓库](https://github.com/BoysBoysForward/LiuJiaTong-Client)**
 
----
-
 ## 仓库内容概览
 
-- **服务端**：多房间、多对局，可持续运行，支持断线重连（cookie）。
-- **CLI 客户端**：在终端中连接服务端进行游戏，支持音效与基础交互。
-- **核心与协议**：牌型规则、网络协议等，可供 GUI 或其他客户端复用。
-
----
+- 服务端：一桌六人，支持旁观和断线重连，本局结束后可继续下一局。
+- 终端客户端：使用 Textual，提供登录页、等待大厅、牌桌和聊天室，支持自动出牌、音效和预设方言语音。
+- 核心与协议：牌型识别、计分、自动出牌策略和通信协议，供客户端复用。
 
 ## 环境要求
 
-- **Python**：>= 3.9
-- **Windows**：建议安装 `pypiwin32`（用于 Ctrl+C 等信号处理），首次运行时会提示安装。
-- **终端**：需支持 ANSI 转义（彩色与闪烁等）。
-  - **Windows**：建议使用 [Windows Terminal](https://apps.microsoft.com/store/detail/windows-terminal/9N0DX20HK701)，旧版 Cmd/PowerShell 可能不支持 ANSI。
-  - **Linux / macOS**：一般终端即可；macOS 下若需闪烁效果，可在终端设置中开启「Blinking text」。
-- **音效（可选）**：CLI 客户端会检查本机是否具备播放能力（Windows 使用 `winsound`，macOS 需 `afplay`，Linux 需 `aplay`）。若环境不满足，启动时会报错并退出，可按提示安装相应工具。
-
----
+- Python：3.10 或更高版本。
+- Python 依赖：客户端需要 `textual`；Windows 客户端和服务端还需要 `pypiwin32`。首次运行会自动安装缺少的依赖，安装后需重新启动。
+- 终端：需要支持中文和彩色显示。Windows 可使用 [Windows Terminal](https://apps.microsoft.com/store/detail/windows-terminal/9N0DX20HK701)；Linux、macOS 使用支持这些功能的终端即可。客户端默认使用 RGB 真彩色，macOS 下若需闪烁效果，可在终端设置中开启「Blinking text」。
+- 音效：Windows 使用标准库 `winsound`，macOS 需要 `afplay`，Linux 需要 `aplay`。缺少播放器时客户端会报错退出，可安装相应工具，或用 `-m/--mute` 静音运行。
 
 ## 如何使用
 
-在项目根目录下执行（确保已安装 Python 3.9+）。
+以下命令均在项目根目录执行。
 
 ### 启动服务端
 
 ```bash
 # 默认监听 0.0.0.0:8080
-python -m server
+python ./server
 
-# 指定 IP 与端口
-python -m server --ip 0.0.0.0 --port 8081
+# 指定监听地址和端口
+python ./server --ip 0.0.0.0 --port 8081
 
-# 禁用每局随机重排玩家顺序（-s/--static）
-python -m server --port 8080 -s
+# 按加入顺序安排座位，不在每局随机打乱（-s/--static）
+python ./server -s
 ```
+
+每个服务端进程维护一桌牌局；需要同时开多桌时，分别使用不同端口启动。
 
 ### 启动 CLI 客户端
 
 ```bash
-# 使用配置文件中的 ip、port、用户名（如 LiuJiaTong.json）
-python -m client
+python ./client
 
-# 命令行指定连接信息
-python -m client --ip 127.0.0.1 --port 8080 --user-name 玩家名
+# 静音运行（-m/--mute）
+python ./client -m
 
-# 同机多开：禁用本地 cookie，避免互相覆盖（-n/--no-cookie）
-python -m client -n
+# 开启自动出牌（-a/--auto-play）
+python ./client -a
 
-# 模拟模式：自动出牌/过牌，无需输入（-s/--simulate）
-python -m client -s
+# 不读取之前保存的 cookie，以新会话连接（-n/--no-cookie）
+python ./client -n
 ```
 
-客户端支持断线重连：本地会保存服务端下发的 cookie，再次启动时可在提示下恢复对局。
+启动后在登录页填写服务器地址、端口和用户名。本机连接使用 `127.0.0.1`，默认端口为 `8080`。前六名入局的用户参与游戏，之后加入的用户旁观。
 
----
+连接信息和 cookie 保存在当前目录的 `LiuJiaTong.json` 中，下次启动会自动读取。运行中断线会尝试重连；重启客户端后，服务端仍保留会话时可以恢复对局。`-n` 不读取旧 cookie。
 
 ## 项目结构
 
-```
+```text
 LiuJiaTong/
-├── core/           # 核心逻辑：牌型、规则、网络帧、音效、自动出牌策略等
-├── common/         # 公共层：终端输出、牌面字符串/分数等 server 与 client 共用
-├── server/         # 服务端：对局管理、玩家与观战、状态机等
-├── client/         # CLI 客户端：连接、对局处理、界面与输入
-├── scripts/        # 测试与脚本（如 pytest）
-└── docs/           # 文档（协议、重构说明等）
+├── core/           # 扑克牌、规则、计分、网络帧、音效与自动出牌策略
+├── common/         # 依赖检查、日志、终端输出等公共工具
+├── server/         # 对局管理、会话、玩家与旁观者、状态机
+├── client/         # 客户端配置、网络、业务逻辑与 Textual 界面
+├── test/           # pytest 测试用例
+├── docs/           # 游戏规则、通信协议与状态机图
+└── LICENSE         # MIT 许可证
 ```
 
-- 协议与数据类型约定见 **`docs/protocol.md`**。
+## 测试
 
----
+在项目根目录运行：
 
-## 其他说明
+```bash
+python -m pip install pytest
+python -m pytest -q
+```
 
-- **多平台**：可在 Windows / Linux / macOS 上运行服务端与 CLI 客户端，注意终端与音效环境要求见上文。
-- **贡献**：欢迎提交 Issue 与 Pull Request。
-- **GUI 客户端**：本仓库仅包含服务端与 CLI；若需图形界面，请使用支持同一协议的 GUI 客户端，详见另一仓库。
+用例放在 `test/`，包括牌型、手牌操作、计分和部分网络会话测试。
+
+## 文档与许可证
+
+- [游戏规则](gamerules.md)
+- [通信协议](protocol.md)
+- [MIT 许可证](../LICENSE)

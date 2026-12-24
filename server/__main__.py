@@ -3,21 +3,25 @@ import sys
 import argparse
 import threading
 
+if sys.version_info < (3, 10):
+    sys.exit("服务端需要 Python 3.10 或更高版本")
+
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _project_root)
 
-from common.console import user_confirm, fatal, register_signal_handler
-from common.logger import init_logger_env
-from common.module_check import check_packages
-from core.network import ReusableTCPServer
-from server.game_handler import GameSocketHandler
-from server.manager import Manager
-check_packages({
+from common.module_check import check_modules
+check_modules({
     "nt": [
         ("win32api", "pypiwin32"),
         ("win32con", "pypiwin32"),
     ],
 })
+
+from common.console import user_confirm, fatal, register_signal_handler
+from common.logger import init_logger_env
+from core.network import ReusableTCPServer
+from server.game_handler import GameSocketHandler
+from server.manager import Manager
 
 manager_barrier = threading.Barrier(2)
 def manager_thread(static_user_order):

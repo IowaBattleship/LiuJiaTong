@@ -2,18 +2,16 @@ import os
 import sys
 import argparse
 
+if sys.version_info < (3, 10):
+    sys.exit("客户端需要 Python 3.10 或更高版本")
+
 # 让textual默认使用RGB 256色，省的ssh场景还得export
 os.environ.setdefault("TEXTUAL_COLOR_SYSTEM", "truecolor")
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _project_root)
 
-from client.engine import Client
-from client.config import Config
-from client.tui.interface import tui_start
-from common.console import fatal
-from common.logger import init_logger_env
-from common.module_check import check_packages
-check_packages({
+from common.module_check import check_modules
+check_modules({
     "default": [
         ("textual", None)
     ],
@@ -22,6 +20,12 @@ check_packages({
         ("win32con", "pypiwin32"),
     ],
 })
+
+from client.engine import Client
+from client.config import Config
+from client.tui.interface import tui_start
+from common.console import fatal
+from common.logger import init_logger_env
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="启动六家统客户端")

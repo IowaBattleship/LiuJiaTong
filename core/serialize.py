@@ -1,25 +1,36 @@
+from enum import Enum
+
 from core.card import Card, Cards, Suits
 from core.chat import TextMessage, VoiceMessage
+
+OBJECTS = {
+    "Card": (Card, ("suit", "value")),
+    "Cards": (Cards, ("cards",)),
+    "TextMessage": (TextMessage, ("user_name", "text")),
+    "VoiceMessage": (VoiceMessage, ("user_name", "voice", "gender")),
+}
 
 def serialize(obj):
     """将 Python 对象转换为 JSON 可序列化形式。"""
     if isinstance(obj, (bool, int, str)):
         return obj
-    if isinstance(obj, list):
+    if isinstance(obj, Enum):
+        return serialize(obj.value)
+    if isinstance(obj, (list, tuple)):
         return [serialize(item) for item in obj]
     if isinstance(obj, dict):
-        ret = {k: serialize(v) for k, v in obj.items()}
-        assert "type" not in ret.keys()
-        ret['type'] = "Dict"
-        return ret
-    if isinstance(obj, Card):
-        return {'type': "Card", 'suit': obj.suit.value, 'value': obj.value}
-    if isinstance(obj, Cards):
-        return {'type': "Cards", 'cards': serialize(list(obj.cards))}
-    if isinstance(obj, TextMessage):
-        return {'type': "TextMessage", 'user_name': obj.user_name, 'text': obj.text}
-    if isinstance(obj, VoiceMessage):
-        return {'type': "VoiceMessage", 'user_name': obj.user_name, 'voice': obj.voice, 'gender': obj.gender}
+        assert "type" not in obj
+        return {
+            "type": "Dict",
+            **{key: serialize(value) for key, value in obj.items()},
+        }
+    for type_name, (cls, fields) in OBJECTS.items():
+        if not isinstance(obj, cls):
+            continue
+        return {
+            "type": type_name,
+            **{name: serialize(getattr(obj, name)) for name in fields},
+        }
     raise NotImplementedError
 
 
@@ -33,13 +44,11 @@ def deserialize(obj):
         assert obj['type'] is not None
         if obj['type'] == "Dict":
             return {k: deserialize(v) for k, v in obj.items() if k != "type"}
-        if obj['type'] == "Card":
-            return Card(Suits(obj['suit']), obj['value'])
-        if obj['type'] == "Cards":
-            return Cards(deserialize(obj['cards']))
-        if obj['type'] == "TextMessage":
-            return TextMessage(obj['user_name'], obj['text'])
-        if obj['type'] == "VoiceMessage":
-            return VoiceMessage(obj['user_name'], obj['voice'], obj['gender'])
-
+        type_name = obj["type"]
+        if type_name in OBJECTS:
+            cls, fields = OBJECTS[type_name]
+            kwargs = {name: deserialize(obj[name]) for name in fields}
+            if cls is Card:
+                kwargs["suit"] = Suits(kwargs["suit"])
+            return cls(**kwargs)
     raise NotImplementedError
