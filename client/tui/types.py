@@ -1,7 +1,7 @@
 import threading
 from textual.message import Message
 
-from client.engine import Client, GameEngine, ChatEngine
+from client.engine import Client, InitEngine, GameEngine, ChatEngine
 from core.field_info import FieldInfo
 
 class ClientMixin:
@@ -15,14 +15,14 @@ class ClientMixin:
     def field_info(self) -> FieldInfo:
         return self.app.client.field_info # type: ignore
     @property
+    def init_en(self) -> InitEngine:
+        return self.app.client.init_en # type: ignore
+    @property
     def game_lock(self) -> threading.Lock:
         return self.app.client.game_lock # type: ignore
     @property
     def game_en(self) -> GameEngine:
         return self.app.client.game_en # type: ignore
-    @property
-    def chat_lock(self) -> threading.Lock:
-        return self.app.client.chat_lock # type: ignore
     @property
     def chat_en(self) -> ChatEngine:
         return self.app.client.chat_en # type: ignore

@@ -25,9 +25,18 @@ class ScorePanel(Widget, ClientMixin):
         grid-columns: 1fr 1fr 1fr;
         height: auto;
     }
-    #field, #mine, #oppo {content-align: center middle;}
-    #mine {color: #5CE0A0;}
-    #oppo {color: #F27979;}
+
+    #field, #mine, #oppo {
+        content-align: center middle;
+    }
+
+    #mine {
+        color: #5CE0A0;
+    }
+
+    #oppo {
+        color: #F27979;
+    }
     """
 
     DEFAULT_CLASSES = "field-data-required"
@@ -70,19 +79,32 @@ class UserPanel(Widget, ClientMixin):
     UserPanel {
         height: auto;
     }
+
     #user_info {
-        height: auto;
         layout: grid;
         grid-size: 5;
-        grid-columns: 7 12 4 5 1fr;
+        grid-columns: 1 1 1 1 1fr;
         grid-gutter: 0 1;
+        height: auto;
     }
-    #indicator, #user_name { content-align: left middle; }
-    #cards_num, #user_score { content-align: right middle; }
 
-    .cards { width: 100%; height: auto; content-align: left middle; }
-    #played_cards_info {}
-    #user_cards_info { display: none; }
+    #indicator, #user_name {
+        content-align: left middle;
+    }
+
+    #cards_num, #user_score {
+        content-align: right middle;
+    }
+
+    .cards {
+        width: 100%;
+        height: auto;
+        content-align: left middle;
+    }
+
+    #user_cards {
+        display: none;
+    }
     """
 
     DEFAULT_CLASSES = "field-data-required"
@@ -218,12 +240,16 @@ class FieldInfoPanel(VerticalScroll):
         padding: 0 2;
         align: center middle;
     }
+
     .panel-block {
         height: auto;
         padding: 0 2;
         border: ascii bisque;
     }
-    .hidden-bottom {border-bottom: hidden;}
+
+    .hidden-bottom {
+        border-bottom: hidden;
+    }
     """
     
     def __init__(self, player_id: int, is_player: bool, max_name_len: int, **kwargs):
@@ -313,11 +339,11 @@ class GamePanel(Widget, ClientMixin):
     }
 
     #panel_title {
-        text-style: bold;
+        width: 100%;
+        height: 1;
         background: $panel;
         color: $accent;
-        width: 100%;
-        height: 1
+        text-style: bold
     }
 
     #field_info {
@@ -326,10 +352,10 @@ class GamePanel(Widget, ClientMixin):
     }
 
     #card_input {
-        background: $panel;
-        border: tall $primary;
         width: 100%;
         height: 3;
+        border: tall $primary;
+        background: $panel;
     }
 
     #exit_container {
@@ -340,9 +366,9 @@ class GamePanel(Widget, ClientMixin):
 
     #exit_btn {
         display: none;
-        content-align: center middle;
         width: 30;
         height: auto;
+        content-align: center middle;
     }
     """
 
@@ -384,6 +410,7 @@ class GamePanel(Widget, ClientMixin):
             # 还要考虑一种情况，就是如果input可以输入，那么开启auto play的时候就自动出牌
             # 关闭auto play的情况不用管，因为async io的特性只可能会在自动出完牌后才可能关
             if input.disabled == False:
+                input.clear()
                 input.disabled = True
                 # 锁状态必须继承到发送完打牌命令结束后
                 with self.game_lock:

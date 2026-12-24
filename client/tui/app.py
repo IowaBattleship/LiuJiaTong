@@ -22,10 +22,6 @@ from core.field_info import GameOverType
 
 class GameRoom(Screen, ClientMixin):
     DEFAULT_CSS = """
-    Screen {
-        layout: vertical;
-    }
-
     #main_body {
         layout: grid;
         grid-size: 2;
@@ -34,9 +30,8 @@ class GameRoom(Screen, ClientMixin):
     }
 
     #left_column, #right_column {
-        layout: vertical;
-        height: 100%;
         width: 100%;
+        height: 100%;
     }
 
     #right_column {
@@ -135,8 +130,8 @@ class WaitingRoom(Screen, ClientMixin):
     }
 
     #waiting_logo {
-        content-align: center middle;
         margin-bottom: 1;
+        content-align: center middle;
         color: $accent;
     }
 
@@ -147,10 +142,10 @@ class WaitingRoom(Screen, ClientMixin):
     }
 
     #user_table {
-        height: auto;
         width: auto;
-        border: round $primary;
+        height: auto;
         margin-bottom: 2;
+        border: round $primary;
     }
     """
 
@@ -200,12 +195,6 @@ class LoggingRoom(Screen, ClientMixin):
     LoggingRoom {
         align: center middle;
     }
-    
-    #login_form {
-        width: 100%;
-        height: auto;
-        align: center middle;
-    }
 
     #login_wrapper {
         width: 100%;
@@ -214,9 +203,15 @@ class LoggingRoom(Screen, ClientMixin):
     }
 
     #login_logo {
-        content-align: center middle;
         margin-bottom: 1;
+        content-align: center middle;
         color: $accent;
+    }
+
+    #login_form {
+        width: 100%;
+        height: auto;
+        align: center middle;
     }
 
     .login-ele {
@@ -224,10 +219,16 @@ class LoggingRoom(Screen, ClientMixin):
         height: auto;
         margin-bottom: 1;
     }
+    
     .login-label {
         width: 10;
         height: 3;
         content-align: right middle;
+    }
+    
+    .login-input {
+        width: 1fr;
+        height: 3;
     }
     """
 
@@ -241,22 +242,22 @@ class LoggingRoom(Screen, ClientMixin):
             with Container(id="login_form"):
                 with Horizontal(classes="login-ele"):
                     yield Label("服务器 IP", classes="login-label")
-                    yield Input(id="login_ip")
+                    yield Input(id="login_ip", classes="login-input")
                 with Horizontal(classes="login-ele"):
                     yield Label("服务器端口", classes="login-label")
-                    yield Input(id="login_port")
+                    yield Input(id="login_port", classes="login-input")
                 with Horizontal(classes="login-ele"):
                     yield Label("用户名", classes="login-label")
-                    yield Input(id="login_username")
+                    yield Input(id="login_username", classes="login-input")
                 yield Button("确认登录", variant="primary", id="login_btn", classes="login-ele")
             
         yield Footer()
 
-    def on_mount(self) -> None:
+    def on_mount(self):
         config: Config = self.client.config # type: ignore
-        self.query_one("#login_ip", Input).value = str(config.ip)
-        self.query_one("#login_port", Input).value = str(config.port)
-        self.query_one("#login_username", Input).value = str(config.username)
+        self.query_one("#login_ip", Input).value = "" if config.ip is None else config.ip
+        self.query_one("#login_port", Input).value = "" if config.port is None else str(config.port)
+        self.query_one("#login_username", Input).value = "" if config.user_name is None else config.user_name
         
         self.query_one("#login_btn", Button).focus()
 
@@ -264,7 +265,7 @@ class LoggingRoom(Screen, ClientMixin):
     def on_try_login(self):
         ip = self.query_one("#login_ip", Input).value
         port = self.query_one("#login_port", Input).value
-        username = self.query_one("#login_username", Input).value
+        user_name = self.query_one("#login_username", Input).value
         if ip == "":
             self.notify("请输入服务器 IP")
             return
@@ -273,12 +274,11 @@ class LoggingRoom(Screen, ClientMixin):
         except:
             self.notify("请输入服务器端口号")
             return
-        if username == "":
+        if user_name == "":
             self.notify("请输入用户名")
             return
 
-        config: Config = self.client.config 
-        config.update_config(ip, port, username)
+        self.client.config.update_config(ip, port, user_name)
         
         self.query_one("#login_btn", Button).disabled = True
         self._init_network(self.client)
@@ -291,8 +291,12 @@ class LoggingRoom(Screen, ClientMixin):
 
         if success:
             self.notify("与服务器连接成功")
-            await asyncio.to_thread(client.init_engine)
-            self.app.push_screen(WaitingRoom())
+            client.init_engine()
+            success = await asyncio.to_thread(client.init_en.game_start)
+            if success:
+                self.app.push_screen(WaitingRoom())
+            else:
+                self.notify("遇上罕见的并发错误导致加入游戏失败，关游戏重开吧", timeout=360)
         else:
             self.notify("与服务器连接失败，请检查配置信息")
             self.query_one("#login_btn", Button).disabled = False
@@ -310,9 +314,9 @@ class GameApp(App):
     CSS = """
     #textual-toastrack {
         dock: top;
-        align: right top;
         margin-top: 1;
         margin-bottom: 0;
+        align: right top;
     }
     """
     
@@ -353,11 +357,12 @@ class GameApp(App):
             self.exit()
 
     def _send_event_msg(self, class_name: str, env: Message):
-        screen = self.screen
-        if screen.has_class(f"{class_name}"):
-            screen.post_message(env)
-        for widget in screen.query(f".{class_name}"):
-            widget.post_message(env)
+        for screen in self.screen_stack:
+            if screen.has_class(class_name):
+                screen.post_message(env)
+
+            for widget in screen.query(f".{class_name}"):
+                widget.post_message(env)
     
     def on_game_data_update(self, env: GameDataUpdate):
         if self.pause:

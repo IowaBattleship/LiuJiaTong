@@ -7,7 +7,7 @@ from common.logger import init_logger
 from core.network import send_data_to_socket, recv_data_from_socket
 from server.game_vars import gvar
 
-IOAttachCallback: TypeAlias = Callable[["IOHandler"], bool]
+IOAttachCallback: TypeAlias = Callable[["IOHandler"], int | None]
 IODetachCallback: TypeAlias = Callable[["IOHandler"], None]
 IORecoveryCallback: TypeAlias = Callable[[], None]
 IORequestCallback: TypeAlias = Callable[[dict], tuple[dict, bool]]
@@ -26,12 +26,12 @@ class HandlerState(Enum):
 class IOHandler:
     def __init__(self, 
         sock: socket.socket, 
-        pid: int, 
+        addr: str, 
         register_callback: Callable,
         timeout: float = 10.0
     ):
         self._sock = sock
-        self._pid = pid
+        self._addr = addr
         self._register_callback = register_callback    
         self._timeout = timeout
 
@@ -72,23 +72,23 @@ class IOHandler:
         cli_server_fingerprint = req['server_fingerprint']
         res = {}
         state = HandlerState.running
-        success, ser_cookie, ser_msg_counter = self._register_callback(
+        success, ser_cookie = self._register_callback(
             self._install_network_handlers, 
-            cli_server_fingerprint, cli_cookie, self._pid, cli_user_name
+            cli_server_fingerprint, cli_cookie, cli_user_name
         )
         if not success: # 要么暂停服务，要么fingerprint匹配不上
             res['state'] = "invalid"
             state = HandlerState.invalid_client
-        elif not self._attach_callback(self): # 这个NetworkHandler的IOHandler还没有解绑，目前绑不上去
+        elif (ser_msg_counter := self._attach_callback(self)) is None: # 这个NetworkHandler的IOHandler还没有解绑，目前绑不上去
             res['state'] = "connected"
             state = HandlerState.need_reconnect 
         elif cli_msg_counter == 0 and ser_msg_counter == 0: # 游戏刚开始，最常见的情况
-            self._logger.info(f"IO handler({self._pid}) serves a new game")
+            self._logger.info(f"IO handler({self._addr}) serves a new game")
             res['state'] = "start"
             res['cookie'] = ser_cookie
             res['server_fingerprint'] = gvar.server_fingerprint
         elif cli_msg_counter == 0 and ser_msg_counter > 0: # 客户端重启，没有任何msg相关的信息
-            self._logger.info(f"IO handler({self._pid}) does a recovery from {cli_cookie}")
+            self._logger.info(f"IO handler({self._addr}) does a recovery from {cli_cookie}")
             res['state'] = "recovery"
             res['msg_counter'] = ser_msg_counter
             res['server_fingerprint'] = gvar.server_fingerprint
@@ -112,7 +112,7 @@ class IOHandler:
                 raise RuntimeError("require reconnect")
             elif state == HandlerState.need_recovery:
                 self._recovery_callback()
-            self._logger.info(f"IO handler({self._pid}) completes binding, start serving")
+            self._logger.info(f"IO handler({self._addr}) completes binding, start serving")
 
             while True:
                 req = self._recv_request()
@@ -122,16 +122,16 @@ class IOHandler:
                 self._logger.debug(f"response: {res}")
                 self._send_response(res)
                 if game_end:
-                    self._logger.info(f"IO handler({self._pid}) receives a game end signal")
+                    self._logger.info(f"IO handler({self._addr}) receives a game end signal")
                     break
         except Exception as e:
-            self._logger.warning(f"IO handler({self._pid}) encounters an exception {e}, exiting")
+            self._logger.warning(f"IO handler({self._addr}) encounters an exception {e}, exiting")
             self._logger.exception("")
         finally:
             self._sock.close()
             if self._detach_callback:
                 self._detach_callback(self)
-            self._logger.info(f"IO handler({self._pid}) stopped")
+            self._logger.info(f"IO handler({self._addr}) stopped")
 
     def stop(self):
         try:
@@ -151,29 +151,33 @@ class NetChannel:
         self.request = request
 
 class NetworkHandler:
-    def __init__(self, online_statu_callback: NetOnlineStatuCallback):
+    def __init__(self):
         self.stop_event  : threading.Event       = threading.Event()
 
         self._lock       : threading.Lock        = threading.Lock()
         self._stop       : bool                  = False
         self._IO_handler : IOHandler | None      = None
-        self._online_statu_callback              = online_statu_callback
+        self._online_statu_callback              = None
 
         self._msg_counter: int                   = 0
         self._game_end   : bool                  = False
         self._last_res   : dict | None           = None
         self._channels   : dict[str, NetChannel] = {}
+    
+    def _update_online_statu(self, statu: bool):
+        if self._online_statu_callback:
+            self._online_statu_callback(statu)
 
-    def _attach_IO_handler(self, handler: IOHandler) -> bool:
+    def _attach_IO_handler(self, handler: IOHandler) -> int | None:
         with self._lock:
             if self._stop: # 如果暂停，之后的重连是不允许的
-                return False
+                return None
             if self._IO_handler is None:
                 self._IO_handler = handler
-                self._online_statu_callback(True)
-                return True
+                self._update_online_statu(True)
+                return self._msg_counter
             else:
-                return False
+                return None
 
     def _detach_IO_handler(self, handler: IOHandler):
         with self._lock:
@@ -183,7 +187,7 @@ class NetworkHandler:
             if self._stop:
                 self.stop_event.set()
             else:
-                self._online_statu_callback(False)
+                self._update_online_statu(False)
 
     def _on_recovery(self):
         for ch in self._channels.values():
@@ -197,7 +201,7 @@ class NetworkHandler:
         if self._msg_counter > req['message_id']:
             raise ValueError(f"message counter misaligned: client({req['message_id']}), server({self._msg_counter})")
         res = {}
-        for k in self._channels.keys():
+        for k in list(self._channels.keys()):
             if k not in req:
                 continue # 当网络刚开始初始化时，可能并没有启动game和chat engine，导致可能会缺失
             res[k] = self._channels[k].request(req[k])
@@ -216,6 +220,14 @@ class NetworkHandler:
             return
         IO_handler.stop()
         self.stop_event.wait()
+    
+    def install_online_statu_callback(
+        self,
+        online_statu_callback: NetOnlineStatuCallback
+    ):
+        with self._lock:
+            self._online_statu_callback = online_statu_callback
+            self._update_online_statu(self._IO_handler is not None)
 
     def IO_handler_callbacks(self):
         return (
@@ -224,9 +236,6 @@ class NetworkHandler:
             self._on_recovery,
             self._on_request
         )
-
-    def get_message_counter(self):
-        return self._msg_counter
 
     def add_channel(self, name: str, channel: NetChannel):
         if name in self._channels:

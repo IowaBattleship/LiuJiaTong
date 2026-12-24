@@ -44,6 +44,9 @@ class Game_Var:
         self.game_lock = threading.Lock()
         with self.game_lock:
             self.init_game_env()
+        # 由于一个牌局轮次的更新会出现多个阶段，中间可能会读到不一致的数据，所以用一个条件变量控制
+        self.inconsistent_field_info = False
+        self.consist_field_info_cond = threading.Condition(self.game_lock)
         # 当凑满6个人的时候，最后一名玩家会通知Manager准备游戏
         self.user_register_ready_event = threading.Event()
         # 打牌的玩家跟Manager通信(request 唤醒 User 然后再由 User 唤醒 Manager)

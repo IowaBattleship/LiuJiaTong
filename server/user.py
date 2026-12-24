@@ -1,5 +1,4 @@
 from common.logger import init_logger
-from common.console import success
 from core.field_info import GameOverType
 from server.game_handler import GameHandler
 from server.game_vars import gvar
@@ -7,7 +6,8 @@ from server.state_machine import GameState, GameStateMachine
 
 class User(GameStateMachine): 
     def game_start(self): 
-        raise RuntimeError("Unsupport state")
+        # 这部分由Network模块代工，这个节点仅用于hint用
+        pass
     
     def game_over(self): 
         # 每个用户按照次序退出，所有退出完后通知Manager进行最后的清理工作
@@ -38,9 +38,13 @@ class User(GameStateMachine):
     def recv_player_info(self): 
         # 这部分由Network模块代工，这个节点仅用于hint用
         # 判断是否是当前打牌玩家
-        if not self.game_hd.game_en.is_player:
+        if not self.is_player:
             return
         with gvar.game_lock:
+            # 确保是当前轮，当并发非常高的情况下会出现在当轮读到下一轮的数据（因为没有等待）
+            # 然而下一轮的数据可能刚好需要等待用户出牌
+            if self.game_hd.game_en.server_turn != gvar.field_info.turn:
+                return
             if self.game_hd.game_en.player_id != gvar.field_info.now_player:
                 return
         # 确定是当前打牌玩家后等待request传回信号
@@ -63,6 +67,8 @@ class User(GameStateMachine):
     # 这个代码太tm抽象了，看我画的drawio的图(async version)
     def get_next_state(self) -> bool:
         if self.state == GameState.init:
+            self.state = GameState.game_start
+        elif self.state == GameState.game_start:
             self.state = GameState.send_waiting_hall_info
         elif self.state == GameState.send_waiting_hall_info:
             self.state = GameState.send_field_info

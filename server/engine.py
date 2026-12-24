@@ -1,13 +1,73 @@
 import copy
+import random
+from typing import Callable, TypeAlias
 
+from common.console import success
 from common.logger import init_logger
 from core.chat import VoiceMessage, TextMessage
 from core.field_info import GameOverType
 from server.game_vars import gvar
 
+InitCallback: TypeAlias = Callable[[bool, int], None]
+
+class InitEngine:
+    def __init__(self, user_name: str, init_callback: InitCallback):
+        self.inited = False
+        self.user_name = user_name
+        self.init_callback = init_callback
+        self.request_callback = {
+            "game_start": self._on_game_start,
+        }
+
+    def on_recovery(self):
+        pass
+
+    def on_request(self, reqs: list[dict]) -> list[dict]:
+        reses = []
+        for req in reqs:
+            reses.extend(self.request_callback[req['node']](req))
+        for res in reses:
+            assert 'node' in res
+            assert 'future' in res
+        return copy.deepcopy(reses)
+
+    def _on_game_start(self, req: dict) -> list[dict]:
+        assert isinstance(req, dict) and req['node'] == "game_start"
+        init_success = True
+        if not self.inited:
+            with gvar.users_register_lock:
+                if not gvar.serving_new_users:
+                    init_success = False
+                else:
+                    if gvar.users_num < 6: # player
+                        is_player = True
+                        player_id = gvar.users_player_id[gvar.users_num]
+                        with gvar.game_lock:
+                            gvar.field_info.users_name[player_id] = self.user_name
+                            success(f"New player {self.user_name} registered (player id: {player_id})")
+                    else: # onlooker
+                        is_player = False
+                        player_id = random.randint(0, 5)
+                        with gvar.game_lock:
+                            text = f"{self.user_name}正在偷窥{gvar.field_info.users_name[player_id]}的视角"
+                            success(f"New onlooker {self.user_name} registered, viewing {gvar.field_info.users_name[player_id]} ({player_id})")
+                        gvar.chat_room.publish(TextMessage("", text))
+                    gvar.users_num += 1
+                    if gvar.users_num == 6:
+                        gvar.user_register_ready_event.set()
+                    # 注册完需要初始化其他引擎
+                    self.init_callback(is_player, player_id)
+                    self.inited = True
+        res = []
+        res.append({
+            'node': "game_start",
+            'success': init_success,
+            'future': req['future'],
+        })
+        return res
+
 class GameEngine:
-    def __init__(self, is_player: bool, player_id: int, pid: int):
-        self.pid = pid
+    def __init__(self, is_player: bool, player_id: int):
         self.is_player = is_player
         self.player_id = player_id
         self.users_online_statu = [False] * 6
@@ -92,6 +152,8 @@ class GameEngine:
     def _on_send_turn_info(self, req: dict) -> list[dict]:
         assert isinstance(req, dict) and req['node'] == "send_turn_info"
         assert gvar.game_lock.locked()
+        while gvar.inconsistent_field_info:
+            gvar.consist_field_info_cond.wait()
         res = []
         field_info = gvar.field_info
         _res: dict = {'node': "send_turn_info", 'future': req['future'],}
@@ -113,6 +175,8 @@ class GameEngine:
         field_info = gvar.field_info
         res = []
         if req['turn'] == field_info.turn:
+            # 需要标注目前的field info是不一致，在Manager(next_turn)中解锁
+            gvar.inconsistent_field_info = True
             player_id: int = req['player_id']
             assert field_info.now_player == player_id
             field_info.users_cards[player_id] = req['player_cards']
@@ -161,10 +225,10 @@ class GameEngine:
         return []
 
 class ChatEngine:
-    def __init__(self, is_player: bool, player_id: int, pid: int):
+    def __init__(self, is_player: bool, player_id: int, id: str):
         self.player_prefix = "Player" if is_player else "Onlooker"
         self.player_id = player_id
-        self.id = str(pid)
+        self.id = id
 
         self.request_callback = {
             'recv_user_text': self._on_recv_user_text,

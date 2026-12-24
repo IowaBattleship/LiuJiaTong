@@ -86,13 +86,13 @@ class RuleModal(ModalScreen):
     }
 
     #modal_container {
-        border: round $surface-lighten-2;
-        background: $surface;
-        padding: 1 2;
         width: 80%;
         max-width: 112;
         height: 90%;
         max-height: 40;
+        padding: 1 2;
+        border: round $surface-lighten-2;
+        background: $surface;
     }
 
     #rule_scroll {
@@ -105,9 +105,9 @@ class RuleModal(ModalScreen):
     }
 
     .rule_column {
-        padding: 0 1;
         width: 1fr;
         height: auto;
+        padding: 0 1;
     }
     """
 
@@ -134,26 +134,26 @@ class QuitConfirmModal(ModalScreen[bool]):
     #confirm_container {
         width: 40;
         height: 11;
-        background: $surface;
         padding: 1 2;
         content-align: center middle;
+        background: $surface;
     }
 
     #confirm_message {
-        text-align: center;
-        margin-bottom: 1;
         height: 3;
+        margin-bottom: 1;
         content-align: center middle;
+        text-align: center;
     }
 
     #button_row {
-        align: center middle;
         height: 3;
+        align: center middle;
     }
 
     QuitConfirmModal Button {
-        margin: 0 2;
         min-width: 10;
+        margin: 0 2;
     }
     """
 

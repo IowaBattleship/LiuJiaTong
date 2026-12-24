@@ -16,7 +16,6 @@ class Client:
         self.config     : Config         = config           # 客户端配置文件
         self.game_lock  : threading.Lock = threading.Lock() # 牌局信息上锁
         self.field_info : FieldInfo      = FieldInfo()      # 牌局信息
-        self.chat_lock  : threading.Lock = threading.Lock() # 聊天室信息上锁
     
     def init_network(self) -> bool:
         transport = Transport(self.config)
@@ -24,8 +23,45 @@ class Client:
         return self.network_mgr.start()
 
     def init_engine(self):
+        self.init_en = InitEngine(self.network_mgr)
         self.game_en = GameEngine(self.config, self.game_lock, self.field_info, self.network_mgr)
-        self.chat_en = ChatEngine(self.config.name, self.chat_lock, self.network_mgr)
+        self.chat_en = ChatEngine(self.config.user_name, self.network_mgr)
+
+class InitEngine:
+    def __init__(
+        self,
+        network_mgr: NetworkManager
+    ):
+        self.channel    : Channel = network_mgr.create_channel("init")
+        self.logger     : Logger  = init_logger("client")
+        self.channel.register_response_callback({
+            "game_start": self._game_start_callback,
+        })
+        network_mgr.add_channel(self.channel) # 完成注册后才能加入
+
+    """
+    游戏开始的时候注册用户
+    request 结构：
+        node = "game_start"
+    response 结构：
+        node = "game_start"
+        success
+    """
+    def game_start(self) -> bool:
+        request = {
+            'node': "game_start"
+        }
+        handle = self.channel.submit(request)
+        if handle == -1: # 系统要shutdown
+            return False
+        res = self.channel.wait_response(handle)
+        if isinstance(res, NetworkStopEvent): # 系统要shutdown
+            return False
+        return res
+
+    def _game_start_callback(self, response: dict):
+        assert isinstance(response, dict) and response['node'] == "game_start"
+        return response['success']
 
 class GameEngine:
     def __init__(
@@ -48,6 +84,7 @@ class GameEngine:
             "recv_player_info": self._submit_played_cards_callback,
             "next_turn_sync": self._next_turn_sync_callback,
         })
+        network_mgr.add_channel(self.channel) # 完成注册后才能加入
 
     # 检查卡牌输入是否超过手牌上限
     def check_input_holdable(self, card_str: str) -> bool:
@@ -275,11 +312,10 @@ class ChatEngine:
     def __init__(
         self,
         user_name: str,
-        chat_lock: threading.Lock,
         network_mgr: NetworkManager,
     ):
         self.user_name  : str                = user_name # 用户名
-        self.lock       : threading.Lock     = chat_lock # 上锁
+        self.lock       : threading.Lock     = threading.Lock() # 上锁
         self.text_msgs  : list[TextMessage]  = [] # 还未处理的消息
         self.voice_msgs : list[VoiceMessage] = [] # 还未处理的语音
         self.channel    : Channel            = network_mgr.create_channel("chat")
@@ -288,6 +324,7 @@ class ChatEngine:
             "recv_user_text": self._submit_text_msg_callback,
             "recv_user_voice": self._submit_voice_msg_callback,
         })
+        network_mgr.add_channel(self.channel) # 完成注册后才能加入
 
     def pop_text_msg(self) -> TextMessage | None:
         with self.lock:

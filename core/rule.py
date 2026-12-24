@@ -95,7 +95,7 @@ def if_straight_pairs(
         return CardsResult.illegal()
 
     # 从大到小遍历所有可能的情况
-    for max_value in range(CARD_A, CARD_A_LOW + pairs_num, -1):
+    for max_value in range(CARD_A, CARD_A_LOW + pairs_num - 2, -1):
         target_counts = dict(Counter(
             list(range(max_value, max_value - pairs_num, -1)) * 2
         ))
@@ -125,7 +125,7 @@ def if_straight_triples(
         return CardsResult.illegal()
 
     # 从大到小遍历所有可能的情况
-    for max_value in range(CARD_A, CARD_A_LOW + triples_num, -1):
+    for max_value in range(CARD_A, CARD_A_LOW + triples_num - 2, -1):
         target_counts = dict(Counter(
             list(range(max_value, max_value - triples_num, -1)) * 3
         ))
@@ -151,13 +151,13 @@ def if_flight(
 
     # 从大到小遍历所有可能的情况
     flights_num = int(len(cards) // 5)
-    for max_triple_value in range(CARD_A, CARD_A_LOW + flights_num, -1):
+    for max_triple_value in range(CARD_A, CARD_A_LOW + flights_num - 2, -1):
         triple_counts = dict(Counter(
             list(range(max_triple_value, max_triple_value - flights_num, -1)) * 3
         ))
         if max_triple_value < CARD_A:
             adjust_target_counts(triple_counts, ADJUST_MAPPING)
-        for max_pair_value in range(CARD_A, CARD_A_LOW + flights_num, -1):
+        for max_pair_value in range(CARD_A, CARD_A_LOW + flights_num - 2, -1):
             pair_counts = dict(Counter(
                 list(range(max_pair_value, max_pair_value - flights_num, -1)) * 2
             ))

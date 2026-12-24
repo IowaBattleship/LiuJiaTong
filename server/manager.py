@@ -66,6 +66,8 @@ class Manager(GameStateMachine):
             field_info.update_team_scores_and_game_over()
             # 这一轮已经结束了
             field_info.turn += 1
+            gvar.inconsistent_field_info = False
+            gvar.consist_field_info_cond.notify_all()
             # 打印日志
             self.logger.info(
                 "Manager: now_player=%s, team_scores=%s, user_cards_num=%s, game_over=%s",

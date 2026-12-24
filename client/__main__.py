@@ -23,9 +23,6 @@ check_packages({
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="启动六家统客户端")
-    parser.add_argument("--ip", type=str, help="ip address")
-    parser.add_argument("--port", type=int, help="port")
-    parser.add_argument("--user-name", type=str, help="user name")
     parser.add_argument("-n", "--no-cookie", action="store_true", default=False, help="disable cookies")
     parser.add_argument('-d', '--debug', action='store_true', default=False, help='enable debug output')
     parser.add_argument("-a", "--auto-play", action="store_true", default=False, help="enable auto play")
@@ -38,6 +35,6 @@ if __name__ == "__main__":
     except sound.SoundEnvironmentError as e:
         fatal(str(e))
     init_logger_env(args.debug)
-    config = Config(args.ip, args.port, args.user_name, args.no_cookie, args.auto_play)
+    config = Config(args.no_cookie, args.auto_play)
     client = Client(config)
     tui_start(client)

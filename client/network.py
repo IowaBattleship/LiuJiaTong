@@ -191,7 +191,6 @@ class NetworkManager:
     
     def create_channel(self, name: str) -> Channel:
         channel = Channel(name, self.wakeup)
-        self.add_channel(channel)
         return channel
 
     def add_channel(self, channel: Channel):
@@ -289,9 +288,6 @@ class NetworkManager:
                 response = self._transport.request(payload, self._timeout)
                 self._logger.debug(f"response: {response}")
                 self._last_payload = None
-                if not game_end:
-                    self._dispatch_response(response)
-                return
             except Exception as e:
                 self.status = CONNECTION_RETRY
                 tui_update_game_data()
@@ -308,6 +304,10 @@ class NetworkManager:
                     tui_network_fail()
                     self._stop_event.wait() # 等待network_fail的stop
                     return # 这里不建议raise，因为需要处理后续清理工作
+            else:
+                if not game_end:
+                    self._dispatch_response(response)
+                return
     
     def _sync_with_server(self):
         # 刚开游戏初始化cookie/断线重连
@@ -322,7 +322,7 @@ class NetworkManager:
             self._logger.info("connect to server without cookie")
         payload: Dict[str, Any] = {
             "cookie": cookie,
-            "user_name": self._config.username,
+            "user_name": self._config.user_name,
             "msg_counter": self._msg_counter,
             "server_fingerprint": self._server_fingerprint,
         }

@@ -129,11 +129,11 @@ class ChatPanel(Widget, ClientMixin):
     }
     
     #panel_title {
-        text-style: bold;
+        width: 100%;
+        height: 1;
         background: $panel;
         color: $accent;
-        width: 100%;
-        height: 1
+        text-style: bold
     }
 
     #chat_content {
@@ -143,18 +143,18 @@ class ChatPanel(Widget, ClientMixin):
     }
 
     #chat_input {
-        background: $panel;
-        border: tall $primary;
         width: 100%;
         height: 3;
+        border: tall $primary;
+        background: $panel;
     }
     
     .chat-box {
-        padding: 0 1;
-        text-wrap: wrap;
-        margin-bottom: 1;
         width: 100%;
         height: auto;
+        margin-bottom: 1;
+        padding: 0 1;
+        text-wrap: wrap;
     }
     """
 
@@ -181,6 +181,11 @@ class ChatPanel(Widget, ClientMixin):
             old_msg = self.msgs.pop(0)
             old_msg.remove()
 
+    def _check_messages(self):
+        self._async_handle_text_msgs()
+        if not self.handling_voice_msgs:
+            self._async_handle_voice_msgs()
+
     def _disable_input(self):
         chat_input = self.query_one("#chat_input", ChatInput)
         chat_input.disabled = True
@@ -194,12 +199,16 @@ class ChatPanel(Widget, ClientMixin):
 
     @work
     async def _async_handle_text_msgs(self):
+        if self.pause:
+            return
         while msg := self.chat_en.pop_text_msg():
             text = self._gen_user_prefix(msg.user_name) + msg.text
             self._append_message(text)
 
     @work
     async def _async_handle_voice_msgs(self):
+        if self.pause:
+            return
         self.handling_voice_msgs = True
         while msg := self.chat_en.pop_voice_msg():
             text = self._gen_user_prefix(msg.user_name) + f"[{msg.voice}]"
@@ -211,10 +220,14 @@ class ChatPanel(Widget, ClientMixin):
 
     @work
     async def _async_submit_text_msg(self, text: str):
+        if self.pause:
+            return
         await asyncio.to_thread(self.chat_en.submit_text_msg, text)
 
     @work
     async def _async_submit_voice_msg(self, voice: str, gender: str):
+        if self.pause:
+            return
         await asyncio.to_thread(self.chat_en.submit_voice_msg, voice, gender)
 
     @on(Input.Submitted, "#chat_input")
@@ -280,10 +293,11 @@ class ChatPanel(Widget, ClientMixin):
             self._async_submit_text_msg(text)
             self._store_and_clear_chat_input()
 
+    def on_mount(self):
+        self._check_messages()
+
     def on_chat_data_update(self, env: ChatDataUpdate):
-        self._async_handle_text_msgs()
-        if not self.handling_voice_msgs:
-            self._async_handle_voice_msgs()
+        self._check_messages()
         env.stop()
 
     def game_over(self):
