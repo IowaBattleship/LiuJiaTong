@@ -11,6 +11,7 @@ from textual.reactive import reactive
 from textual.widget import Widget
 from textual.widgets import Button, Input, Static
 
+from client.tui.theme import COLORS
 from client.tui.types import *
 from core.auto_play.strategy import auto_select_cards
 from core.card import Cards
@@ -31,11 +32,11 @@ class ScorePanel(Widget, ClientMixin):
     }
 
     #mine {
-        color: #5CE0A0;
+        color: $mine;
     }
 
     #oppo {
-        color: #F27979;
+        color: $opponent;
     }
     """
 
@@ -54,13 +55,13 @@ class ScorePanel(Widget, ClientMixin):
     
     def watch_field_score(self, field_score: int):
         if field_score == 0:
-            color = "default"
+            color = COLORS["foreground"]
         elif field_score <= 30:
-            color = "dodgerblue"
+            color = COLORS["field_score_low"]
         elif field_score <= 80:
-            color = "gold"
+            color = COLORS["field_score_high"]
         else:
-            color = "gold blink underline"
+            color = f'bold blink {COLORS["field_score_high"]}'
         self.query_one("#field", Static).update(f"当前场上分数：[{color}]{field_score}[/]")
     
     def watch_team_scores(self, team_scores: tuple[int, int]):
@@ -188,7 +189,7 @@ class UserPanel(Widget, ClientMixin):
             node = self.query_one("#user_cards", Static)
             prompt = "手牌 |"
             node.update(" " * (self.info_prefix_len - cell_len(prompt)) + 
-                        f"[#94A3B8]{prompt} {user_cards}[/]")
+                        f'[{COLORS["muted"]}]{prompt} {user_cards}[/]')
             if len(user_cards) > 0:
                 node.styles.display = "block"
             else:
@@ -244,7 +245,7 @@ class FieldInfoPanel(VerticalScroll):
     .panel-block {
         height: auto;
         padding: 0 2;
-        border: ascii bisque;
+        border: ascii $game-border;
     }
 
     .hidden-bottom {

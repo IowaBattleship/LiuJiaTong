@@ -15,6 +15,7 @@ from client.config import Config
 from client.engine import Client
 from client.tui.chat import ChatPanel
 from client.tui.game import GamePanel
+from client.tui.theme import GAME_THEME
 from client.tui.types import *
 from client.tui.utilities import QuitConfirmModal, RuleModal
 
@@ -35,7 +36,7 @@ class GameRoom(Screen, ClientMixin):
     }
 
     #right_column {
-        border-left: panel $panel;
+        border-left: panel $separator;
     }
 
     #bottom_bar {
@@ -312,6 +313,30 @@ class LoggingRoom(Screen, ClientMixin):
 class GameApp(App):
 
     CSS = """
+    Button {
+        background: $button-default;
+        border-top: tall $button-default;
+        border-bottom: tall $button-default;
+    }
+
+    Button.-primary {
+        background: $button-primary;
+        color: $button-primary-foreground;
+        border-top: tall $button-primary;
+        border-bottom: tall $button-primary;
+    }
+
+    Button.-error {
+        background: $button-error;
+        color: $button-error-foreground;
+        border-top: tall $button-error;
+        border-bottom: tall $button-error;
+    }
+
+    Input {
+        background: $panel;
+    }
+
     #textual-toastrack {
         dock: top;
         margin-top: 1;
@@ -330,6 +355,8 @@ class GameApp(App):
 
     def __init__(self, client: Client, **kwargs):
         super().__init__(**kwargs)
+        self.register_theme(GAME_THEME)
+        self.theme = GAME_THEME.name
         self.client: Client = client
         self.logger: Logger = init_logger("client")
         self.pause : bool   = False 

@@ -2,6 +2,8 @@ import os
 import sys
 import argparse
 
+# 让textual默认使用RGB 256色，省的ssh场景还得export
+os.environ.setdefault("TEXTUAL_COLOR_SYSTEM", "truecolor")
 _project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, _project_root)
 

@@ -3,6 +3,7 @@ from textual.message import Message
 
 from client.engine import Client, InitEngine, GameEngine, ChatEngine
 from core.field_info import FieldInfo
+from client.tui.theme import COLORS
 
 class ClientMixin:
     @property
@@ -54,5 +55,5 @@ ASCII_ART = r'''
                                                     /____/
 '''
 
-ONLINE = "🟢 [#5CE0A0]在线[/]"
-OFFLINE = "🔴 [#F27979]离线[/]"
+ONLINE = f'🟢 [{COLORS["mine"]}]在线[/]'
+OFFLINE = f'🔴 [{COLORS["opponent"]}]离线[/]'

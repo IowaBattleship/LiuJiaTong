@@ -82,7 +82,7 @@ class RuleModal(ModalScreen):
     DEFAULT_CSS = """
     RuleModal {
         align: center middle;
-        background: rgba(0, 0, 0, 0.6);
+        background: $overlay;
     }
 
     #modal_container {
@@ -91,7 +91,7 @@ class RuleModal(ModalScreen):
         height: 90%;
         max-height: 40;
         padding: 1 2;
-        border: round $surface-lighten-2;
+        border: round $modal-border;
         background: $surface;
     }
 
@@ -128,7 +128,7 @@ class QuitConfirmModal(ModalScreen[bool]):
     DEFAULT_CSS = """
     QuitConfirmModal {
         align: center middle;
-        background: rgba(0, 0, 0, 0.6);
+        background: $overlay;
     }
 
     #confirm_container {
